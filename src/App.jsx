@@ -4,6 +4,14 @@ import { OrbitControls, useTexture, Billboard, Line } from '@react-three/drei';
 import gsap from 'gsap';
 import Lenis from 'lenis';
 import './App.css';
+import {
+  TOTAL_IMAGES,
+  getGroupName,
+  getProjectById,
+  getProjectBySlug,
+  getProjectImages,
+} from './data/projects';
+import { ProjectsIndex, ProjectDetail } from './components/ProjectsPages';
 
 function useIsMobile() {
   const [isMobile, setIsMobile] = useState(window.innerWidth < 768);
@@ -21,23 +29,19 @@ function SmartImage({ data, activeNode, setActiveNode, isMobile }) {
   const meshRef = useRef();
   const materialRef = useRef();
   const billboardRef = useRef();
+  const isFirstMountRef = useRef(true);
 
   const imgWidth = isMobile ? 3.2 : 4.0;
-
-  useEffect(() => {
-    if (!billboardRef.current) return;
-    const [tx, ty, tz] = data.position;
-    gsap.fromTo(billboardRef.current.position,
-      { x: tx * 0.1, y: ty * 0.1, z: tz * 0.1 },
-      { x: tx, y: ty, z: tz, duration: 3.5, ease: "expo.out" }
-    );
-  }, [data.position]);
 
   const isClicked = activeNode !== null;
   const inActiveGroup = isClicked && activeNode.groupId === data.groupId;
 
   useEffect(() => {
-    if (!meshRef.current) return;
+    if (!meshRef.current || !materialRef.current) return;
+    if (isFirstMountRef.current) {
+      isFirstMountRef.current = false;
+      return;
+    }
     if (!isClicked) {
       gsap.to(meshRef.current.scale, { x: 1, y: 1, z: 1, duration: 0.6 });
       gsap.to(materialRef.current, { opacity: 1, duration: 0.6 });
@@ -53,7 +57,7 @@ function SmartImage({ data, activeNode, setActiveNode, isMobile }) {
   }, [isClicked, inActiveGroup]);
 
   return (
-    <Billboard ref={billboardRef}>
+    <Billboard ref={billboardRef} position={data.position}>
       <mesh
         ref={meshRef}
         onClick={(e) => { e.stopPropagation(); setActiveNode(data); }}
@@ -61,17 +65,18 @@ function SmartImage({ data, activeNode, setActiveNode, isMobile }) {
         onPointerOut={() => (document.body.style.cursor = 'auto')}
       >
         <planeGeometry args={[imgWidth, imgWidth / imageAspect]} />
-        <meshBasicMaterial ref={materialRef} map={texture} transparent={true} />
+        <meshBasicMaterial ref={materialRef} map={texture} transparent={true} opacity={0} />
       </mesh>
     </Billboard>
   );
 }
 
-function ParticleUniverse({ activeNode, setActiveNode, isMobile, isExpanding, isContracting }) {
+function ParticleUniverse({ activeNode, setActiveNode, isMobile, isExpanding, isContracting, onEntranceComplete }) {
   const groupRef = useRef();
   const count = 48;
   const globeRadius = isMobile ? 28 : 35;
   const isFirstMountRef = useRef(true);
+  const isEnteringRef = useRef(false);
 
   const imageData = useMemo(() => {
     const phi = Math.PI * (3 - Math.sqrt(5));
@@ -91,7 +96,7 @@ function ParticleUniverse({ activeNode, setActiveNode, isMobile, isExpanding, is
   // Smooth continuous rotation via delta — never resets or snaps to an old timeline!
   useFrame((_, delta) => {
     if (!groupRef.current) return;
-    if (!activeNode && !isExpanding && !isContracting) {
+    if (!activeNode && !isExpanding && !isContracting && !isEnteringRef.current) {
       groupRef.current.rotation.y += delta * 0.048;
     }
   });
@@ -107,8 +112,46 @@ function ParticleUniverse({ activeNode, setActiveNode, isMobile, isExpanding, is
             gsap.set(child.material, { opacity: 0 });
           }
         });
+        if (onEntranceComplete) onEntranceComplete();
         return;
       }
+
+      // Smooth condensing entrance on initial load:
+      // The universe starts gracefully expanded, gently rotates, and condenses inward to normal size
+      isEnteringRef.current = true;
+      gsap.fromTo(groupRef.current.scale,
+        { x: 2.2, y: 2.2, z: 2.2 },
+        {
+          x: 1, y: 1, z: 1,
+          duration: 2.4,
+          ease: 'power3.out',
+          onComplete: () => {
+            if (onEntranceComplete) {
+              onEntranceComplete();
+            }
+          }
+        }
+      );
+      gsap.fromTo(groupRef.current.rotation,
+        { y: groupRef.current.rotation.y - 0.4 },
+        {
+          y: groupRef.current.rotation.y,
+          duration: 2.4,
+          ease: 'power2.out',
+          onComplete: () => {
+            isEnteringRef.current = false;
+          }
+        }
+      );
+      groupRef.current.traverse((child) => {
+        if (child.isMesh && child.material) {
+          gsap.fromTo(child.material,
+            { opacity: 0 },
+            { opacity: 1, duration: 1.8, ease: 'power2.out' }
+          );
+        }
+      });
+      return;
     }
     if (isExpanding) {
       // Warp speed expansion: images expand outward past the camera and into the distance
@@ -156,7 +199,7 @@ function ParticleUniverse({ activeNode, setActiveNode, isMobile, isExpanding, is
         }
       });
     }
-  }, [isExpanding, isContracting]);
+  }, [isExpanding, isContracting, onEntranceComplete]);
 
   return (
     <group ref={groupRef} onPointerMissed={() => setActiveNode(null)}>
@@ -387,12 +430,13 @@ function InfoOverlay({ onClose }) {
   );
 }
 
-const getGroupName = (id) => id === 1 ? "Analogue" : id === 2 ? "Campaign Aditya Tantra" : "Dongker";
-
 const getNormalizedPath = () => {
   if (typeof window === 'undefined') return '/';
   return window.location.pathname.replace(/\/+$/, '') || '/';
 };
+
+const isOverlayRoute = (path) =>
+  path === '/gallery' || path === '/projects' || path.startsWith('/projects/');
 
 export default function App() {
   const isMobile = useIsMobile();
@@ -402,14 +446,24 @@ export default function App() {
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [columns, setColumns] = useState(() => (typeof window !== 'undefined' && window.innerWidth < 768 ? 3 : 6));
   const [activeLightboxIndex, setActiveLightboxIndex] = useState(null);
-  const [isExpanding, setIsExpanding] = useState(() => {
-    const initial = getNormalizedPath();
-    return initial === '/gallery' || initial === '/projects';
-  });
+  const [isExpanding, setIsExpanding] = useState(() => isOverlayRoute(getNormalizedPath()));
   const [isContracting, setIsContracting] = useState(false);
   const [isTransitioning, setIsTransitioning] = useState(false);
+  const [isNavVisible, setIsNavVisible] = useState(() => isOverlayRoute(getNormalizedPath()));
   const animatingRef = useRef(false);
   const timelineRef = useRef(null);
+
+  const handleEntranceComplete = useCallback(() => {
+    setIsNavVisible(true);
+  }, []);
+
+  useEffect(() => {
+    // Safety fallback to ensure menu is revealed if 3D entrance is delayed
+    const timer = setTimeout(() => {
+      setIsNavVisible(true);
+    }, 3500);
+    return () => clearTimeout(timer);
+  }, []);
 
   useEffect(() => {
     const onResize = () => {
@@ -451,7 +505,7 @@ export default function App() {
       if (path === '/') {
         setIsExpanding(false);
         setIsContracting(false);
-      } else if (path === '/gallery' || path === '/projects') {
+      } else if (isOverlayRoute(path)) {
         setIsExpanding(true);
         setIsContracting(false);
       }
@@ -460,12 +514,20 @@ export default function App() {
     return () => window.removeEventListener('popstate', onPopState);
   }, []);
 
-  const startGalleryTransition = () => {
+  const navigateToOverlayRoute = (targetPath) => {
     if (isTransitioning) return;
     setActiveLightboxIndex(null);
-    setIsTransitioning(true);
     setIsMenuOpen(false);
     setActiveNode(null);
+
+    const currentlyOnOverlay = isOverlayRoute(currentPath.replace(/\/+$/, '') || '/');
+    if (currentlyOnOverlay) {
+      window.history.pushState({}, '', targetPath);
+      setCurrentPath(targetPath);
+      return;
+    }
+
+    setIsTransitioning(true);
     setIsExpanding(true);
     setIsContracting(false);
 
@@ -475,12 +537,11 @@ export default function App() {
     // The image universe expands until there is no image visible (0.85s)
     tl.to({}, { duration: 0.85 });
 
-    // Switch to the gallery page once the universe has completely cleared
+    // Switch to the target page once the universe has completely cleared
     tl.call(() => {
-      window.history.pushState({}, '', '/gallery');
-      setCurrentPath('/gallery');
+      window.history.pushState({}, '', targetPath);
+      setCurrentPath(targetPath);
       setIsTransitioning(false);
-      // Keep universe expanded/hidden while on /gallery so it never flashes or blips
     });
   };
 
@@ -538,7 +599,32 @@ export default function App() {
   };
 
   const normalizedCurrent = currentPath.replace(/\/+$/, '') || '/';
-  const showGallery = normalizedCurrent === '/gallery' || normalizedCurrent === '/projects';
+  const showGallery = normalizedCurrent === '/gallery';
+  const showProjectsIndex = normalizedCurrent === '/projects';
+  const projectSlug = normalizedCurrent.startsWith('/projects/')
+    ? normalizedCurrent.slice('/projects/'.length)
+    : null;
+  const activeProject = projectSlug ? getProjectBySlug(projectSlug) : null;
+  const showProjectDetail = Boolean(activeProject);
+  const showAnyGridPage = showGallery || showProjectsIndex || showProjectDetail;
+
+  const allGalleryImages = useMemo(
+    () =>
+      Array.from({ length: TOTAL_IMAGES }, (_, i) => ({
+        id: i + 1,
+        fullSrc: `/textures/img${i + 1}.JPG`,
+      })),
+    []
+  );
+
+  const lightboxImages = useMemo(() => {
+    if (activeProject) {
+      return getProjectImages(activeProject);
+    }
+    return allGalleryImages;
+  }, [activeProject, allGalleryImages]);
+
+  const activeNodeProject = activeNode ? getProjectById(activeNode.groupId) : null;
 
   return (
     <div id="canvas-container">
@@ -556,6 +642,7 @@ export default function App() {
             isMobile={isMobile}
             isExpanding={isExpanding}
             isContracting={isContracting}
+            onEntranceComplete={handleEntranceComplete}
           />
         </Suspense>
       </Canvas>
@@ -571,7 +658,7 @@ export default function App() {
       </header>
 
       {/* NAVIGATION */}
-      <div className={`dropdown-nav-container ${isMenuOpen ? 'open' : ''}`}>
+      <div className={`dropdown-nav-container ${isMenuOpen ? 'open' : ''} ${isNavVisible ? 'nav-visible' : ''}`}>
         <div className="dropdown-item dropdown-nav-toggle" onClick={() => setIsMenuOpen(!isMenuOpen)}>
           <span>{isMenuOpen ? 'Close' : 'Menu'}</span>
           {isMenuOpen ? (
@@ -581,15 +668,21 @@ export default function App() {
           )}
         </div>
         <div className="dropdown-nav-items">
-          <div className="dropdown-item" onClick={() => {
-            if (showGallery) {
-              startHomeTransition();
-            } else {
-              startGalleryTransition();
-            }
-          }}>
-            <span>{showGallery ? 'Home' : 'Gallery'}</span>
-          </div>
+          {showAnyGridPage && (
+            <div className="dropdown-item" onClick={startHomeTransition}>
+              <span>Home</span>
+            </div>
+          )}
+          {!showGallery && (
+            <div className="dropdown-item" onClick={() => navigateToOverlayRoute('/gallery')}>
+              <span>Gallery</span>
+            </div>
+          )}
+          {!showProjectsIndex && (
+            <div className="dropdown-item" onClick={() => navigateToOverlayRoute('/projects')}>
+              <span>Projects</span>
+            </div>
+          )}
           <div className="dropdown-item" onClick={() => {
             setShowInfo(true);
             setIsMenuOpen(false);
@@ -599,11 +692,24 @@ export default function App() {
         </div>
       </div>
 
-      {activeNode && (
+      {activeNode && !showAnyGridPage && (
         <div className="fbc-container">
           <div className="fbc-row"><div className="fbc-info">Project</div><div className="fbc-data">{getGroupName(activeNode.groupId)}</div></div>
           <div className="fbc-row"><div className="fbc-info">Type</div><div className="fbc-data">Archive Core {activeNode.id}</div></div>
-          <div className="fbc-row"><div className="fbc-info">Year</div><div className="fbc-data">2024</div></div>
+          <div className="fbc-row"><div className="fbc-info">Year</div><div className="fbc-data">{activeNodeProject?.year || '2024'}</div></div>
+          {activeNodeProject && (
+            <button
+              type="button"
+              className="fbc-action-btn"
+              onClick={() => navigateToOverlayRoute(`/projects/${activeNodeProject.slug}`)}
+            >
+              <span>Open Project</span>
+              <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                <line x1="7" y1="17" x2="17" y2="7"></line>
+                <polyline points="7 7 17 7 17 17"></polyline>
+              </svg>
+            </button>
+          )}
         </div>
       )}
 
@@ -613,16 +719,29 @@ export default function App() {
           onSelectImage={(idx) => setActiveLightboxIndex(idx)}
         />
       )}
+      {(showProjectsIndex || (projectSlug && !activeProject)) && (
+        <ProjectsIndex
+          onSelectProject={(slug) => navigateToOverlayRoute(`/projects/${slug}`)}
+        />
+      )}
+      {showProjectDetail && (
+        <ProjectDetail
+          key={activeProject.slug}
+          project={activeProject}
+          onBackToProjects={() => navigateToOverlayRoute('/projects')}
+        />
+      )}
       {showInfo && <InfoOverlay onClose={() => setShowInfo(false)} />}
       {showGallery && !showInfo && activeLightboxIndex === null && (
         <ViewNavigation columns={columns} setColumns={handleSetColumns} />
       )}
-      {showGallery && activeLightboxIndex !== null && (
+      {(showGallery || showProjectDetail) && activeLightboxIndex !== null && lightboxImages.length > 0 && (
         <ProjectLightbox
+          images={lightboxImages}
           currentIndex={activeLightboxIndex}
           onClose={() => setActiveLightboxIndex(null)}
-          onPrev={() => setActiveLightboxIndex((prev) => (prev - 1 + 48) % 48)}
-          onNext={() => setActiveLightboxIndex((prev) => (prev + 1) % 48)}
+          onPrev={() => setActiveLightboxIndex((prev) => (prev - 1 + lightboxImages.length) % lightboxImages.length)}
+          onNext={() => setActiveLightboxIndex((prev) => (prev + 1) % lightboxImages.length)}
         />
       )}
     </div>
@@ -703,7 +822,7 @@ function ProjectsGrid({ columns, onSelectImage }) {
   );
 }
 
-function ProjectLightbox({ currentIndex, onClose, onPrev, onNext }) {
+function ProjectLightbox({ images, currentIndex, onClose, onPrev, onNext }) {
   const [isClosing, setIsClosing] = useState(false);
   const [prevIndexState, setPrevIndexState] = useState({ prev: null, current: currentIndex });
 
@@ -765,22 +884,24 @@ function ProjectLightbox({ currentIndex, onClose, onPrev, onNext }) {
       </div>
 
       <div className="lightbox-content" onClick={handleClose}>
-        {prevImg !== null && prevImg !== currentImg && (
+        {prevImg !== null && prevImg !== currentImg && images[prevImg] && (
           <img
             key={`prev-${prevImg}`}
             className="lightbox-image is-prev"
-            src={`/textures/img${prevImg + 1}.JPG`}
-            alt={`Previous gallery image ${prevImg + 1}`}
+            src={images[prevImg].fullSrc}
+            alt={`Previous gallery image ${images[prevImg].id}`}
             onClick={(e) => e.stopPropagation()}
           />
         )}
-        <img
-          key={`curr-${currentImg}`}
-          className="lightbox-image is-current"
-          src={`/textures/img${currentImg + 1}.JPG`}
-          alt={`Gallery image ${currentImg + 1}`}
-          onClick={(e) => e.stopPropagation()}
-        />
+        {images[currentImg] && (
+          <img
+            key={`curr-${currentImg}`}
+            className="lightbox-image is-current"
+            src={images[currentImg].fullSrc}
+            alt={`Gallery image ${images[currentImg].id}`}
+            onClick={(e) => e.stopPropagation()}
+          />
+        )}
       </div>
     </div>
   );
