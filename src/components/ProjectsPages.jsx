@@ -234,7 +234,7 @@ export function ProjectDetail({ project, onBackToProjects }) {
               href={project.postUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="project-pill-btn project-pill-btn--primary"
+              className="project-pill-btn"
             >
               <span>View Post</span>
               <svg

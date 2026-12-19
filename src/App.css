@@ -1155,15 +1155,6 @@ button, a, .dropdown-item, .view-nav-btn, .project-cell, .credits-close-btn, .in
   transform: scale(0.97);
 }
 
-.project-pill-btn--primary {
-  background-color: rgba(0, 0, 0, 0.88);
-  color: #fff;
-}
-
-.project-pill-btn--primary:hover {
-  background-color: #000;
-}
-
 .project-detail-info-card {
   padding: 12px 14px;
   border-radius: 16px;
